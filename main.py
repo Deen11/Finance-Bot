@@ -35,6 +35,7 @@ from transaction_rules import (
     parse_positive_amount,
     resolve_category,
 )
+from summary_ui import render_monthly_summary
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -429,26 +430,11 @@ async def weekly_summary_job(context):
         return
     try:
         data = fetch_monthly_summary()
-        cat_lines = ""
-        for cat, amt in data["categories"].items():
-            filled = min(int(amt / 80), 10)
-            bar = "█" * filled + "░" * (10 - filled)
-            cat_lines += f"  {bar} {cat}: *${amt:.2f}*\n"
-        net_emoji = "✅" if data["net"] >= 0 else "⚠️"
-        budget_remaining = MONTHLY_BUDGET - data["expenses"]
-        if budget_remaining < 0:
-            budget_line = f"🚨 Budget:   `${abs(budget_remaining):.2f}` over\n"
-        elif budget_remaining == 0:
-            budget_line = "🚨 Budget:   limit reached\n"
-        else:
-            budget_line = f"💳 Budget:   `${budget_remaining:.2f}` left\n"
-        text = (
-            f"📊 *Weekly Update — {data['month']}*\n\n"
-            f"💰 Income:   `${data['income']:.2f}`\n"
-            f"💸 Expenses: `${data['expenses']:.2f}`\n"
-            f"{net_emoji} Net:      `${data['net']:.2f}`\n\n"
-            f"{budget_line}\n"
-            f"*Breakdown:*\n{cat_lines}"
+        text = render_monthly_summary(
+            data,
+            MONTHLY_BUDGET,
+            datetime.now(SGT),
+            title="Weekly check-in",
         )
         await context.bot.send_message(chat_id=chat_id, text=text, parse_mode="Markdown")
     except Exception as e:
@@ -521,18 +507,10 @@ async def cmd_summary(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = await update.message.reply_text("⏳ Fetching...")
     try:
         data = fetch_monthly_summary()
-        cat_lines = ""
-        for cat, amt in data["categories"].items():
-            filled = min(int(amt / 80), 10)
-            bar = "█" * filled + "░" * (10 - filled)
-            cat_lines += f"  {bar} {cat}: *${amt:.2f}*\n"
-        net_emoji = "✅" if data["net"] >= 0 else "⚠️"
-        text = (
-            f"📊 *{data['month']}*\n\n"
-            f"💰 Income:   `${data['income']:.2f}`\n"
-            f"💸 Expenses: `${data['expenses']:.2f}`\n"
-            f"{net_emoji} Net:      `${data['net']:.2f}`\n\n"
-            f"*Breakdown:*\n{cat_lines}"
+        text = render_monthly_summary(
+            data,
+            MONTHLY_BUDGET,
+            datetime.now(SGT),
         )
         await msg.edit_text(text, parse_mode="Markdown")
     except Exception as e:
