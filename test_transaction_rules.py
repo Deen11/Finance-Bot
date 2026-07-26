@@ -1,6 +1,7 @@
 import unittest
 
 from transaction_rules import (
+    budget_alert_level,
     canonical_category,
     extract_transaction_amount,
     format_parse_prompt,
@@ -71,6 +72,21 @@ class TransactionRulesTests(unittest.TestCase):
         prompt = format_parse_prompt(template, today="2026-07-10", message="1.50 for water")
         self.assertIn('Message: "1.50 for water"', prompt)
         self.assertIn('{"amount": 1}', prompt)
+
+    def test_budget_warning_only_fires_when_threshold_is_crossed(self):
+        self.assertEqual(budget_alert_level(790, 810, 1000), "warning")
+        self.assertIsNone(budget_alert_level(810, 850, 1000))
+
+    def test_budget_limit_only_fires_when_threshold_is_crossed(self):
+        self.assertEqual(budget_alert_level(990, 1000, 1000), "limit")
+        self.assertEqual(budget_alert_level(990, 1050, 1000), "limit")
+        self.assertIsNone(budget_alert_level(1000, 1050, 1000))
+
+    def test_budget_limit_takes_priority_when_both_thresholds_are_crossed(self):
+        self.assertEqual(budget_alert_level(700, 1100, 1000), "limit")
+
+    def test_budget_alerts_are_disabled_for_non_positive_budget(self):
+        self.assertIsNone(budget_alert_level(0, 100, 0))
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ from telegram.ext import (
     ContextTypes,
 )
 from transaction_rules import (
+    budget_alert_level,
     extract_transaction_amount,
     format_parse_prompt,
     infer_category,
@@ -284,7 +285,13 @@ def load_chat_id() -> Optional[int]:
 
 
 # ── Transactions ──────────────────────────────────────────────────────────────
-def log_transaction(amount: float, category: str, description: str, trans_type: str, tx_date: Optional[str] = None):
+def log_transaction(
+    amount: float,
+    category: str,
+    description: str,
+    trans_type: str,
+    tx_date: Optional[str] = None,
+) -> str:
     validated_amount = parse_positive_amount(amount)
     if validated_amount is None:
         raise ValueError("Transaction amount must be finite and greater than zero")
@@ -316,6 +323,7 @@ def log_transaction(amount: float, category: str, description: str, trans_type: 
         description,
         signed,
     ])
+    return log_month
 
 
 def fetch_monthly_summary(month_str: Optional[str] = None) -> dict:
@@ -379,17 +387,35 @@ def undo_last_transaction() -> Optional[dict]:
 
 
 # ── Budget alert ──────────────────────────────────────────────────────────────
-async def maybe_send_budget_alert(update: Update, expenses: float):
-    pct = (expenses / MONTHLY_BUDGET * 100) if MONTHLY_BUDGET > 0 else 0
-    if pct >= 100:
+async def maybe_send_budget_alert(
+    update: Update,
+    previous_expenses: float,
+    current_expenses: float,
+):
+    """Notify only when an expense crosses a budget threshold."""
+    alert_level = budget_alert_level(
+        previous_expenses,
+        current_expenses,
+        MONTHLY_BUDGET,
+        BUDGET_ALERT_PCT,
+    )
+    if alert_level == "limit":
+        overage = current_expenses - MONTHLY_BUDGET
+        detail = (
+            "You've reached your monthly budget."
+            if overage == 0
+            else f"You've exceeded your monthly budget by `${overage:.2f}`."
+        )
         await update.message.reply_text(
-            f"🚨 *Over Budget!*\nYou've exceeded your budget by `${expenses - MONTHLY_BUDGET:.2f}`!",
+            f"🚨 *Budget limit reached*\n{detail}\n"
+            "Use /budget anytime for the latest status.",
             parse_mode="Markdown",
         )
-    elif pct >= BUDGET_ALERT_PCT:
+    elif alert_level == "warning":
+        pct = current_expenses / MONTHLY_BUDGET * 100
         await update.message.reply_text(
             f"⚠️ *Budget Alert!* You've used *{pct:.0f}%* of your monthly budget.\n"
-            f"Only `${MONTHLY_BUDGET - expenses:.2f}` left this month.",
+            f"Only `${MONTHLY_BUDGET - current_expenses:.2f}` left this month.",
             parse_mode="Markdown",
         )
 
@@ -409,11 +435,19 @@ async def weekly_summary_job(context):
             bar = "█" * filled + "░" * (10 - filled)
             cat_lines += f"  {bar} {cat}: *${amt:.2f}*\n"
         net_emoji = "✅" if data["net"] >= 0 else "⚠️"
+        budget_remaining = MONTHLY_BUDGET - data["expenses"]
+        if budget_remaining < 0:
+            budget_line = f"🚨 Budget:   `${abs(budget_remaining):.2f}` over\n"
+        elif budget_remaining == 0:
+            budget_line = "🚨 Budget:   limit reached\n"
+        else:
+            budget_line = f"💳 Budget:   `${budget_remaining:.2f}` left\n"
         text = (
             f"📊 *Weekly Update — {data['month']}*\n\n"
             f"💰 Income:   `${data['income']:.2f}`\n"
             f"💸 Expenses: `${data['expenses']:.2f}`\n"
             f"{net_emoji} Net:      `${data['net']:.2f}`\n\n"
+            f"{budget_line}\n"
             f"*Breakdown:*\n{cat_lines}"
         )
         await context.bot.send_message(chat_id=chat_id, text=text, parse_mode="Markdown")
@@ -747,7 +781,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     tx_date = result.get("date") if result else None
     try:
-        log_transaction(
+        logged_month = log_transaction(
             normalized["amount"],
             normalized["category"],
             normalized["description"],
@@ -765,10 +799,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await show_saved_confirmation(msg, normalized, tx_date=tx_date)
 
     # A budget-alert failure must not make a saved transaction look unsuccessful.
-    if normalized["type"] == "expense":
+    current_month = datetime.now(SGT).strftime("%B %Y")
+    if normalized["type"] == "expense" and logged_month == current_month:
         try:
             summary = fetch_monthly_summary()
-            await maybe_send_budget_alert(update, summary["expenses"])
+            await maybe_send_budget_alert(
+                update,
+                max(0, summary["expenses"] - normalized["amount"]),
+                summary["expenses"],
+            )
         except Exception as e:
             logger.error(f"Post-save budget alert error: {e}")
 
@@ -847,7 +886,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     tx_date = result.get("date") if result else None
     try:
-        log_transaction(
+        logged_month = log_transaction(
             normalized["amount"],
             normalized["category"],
             normalized["description"],
@@ -869,10 +908,15 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         from_image=True,
     )
 
-    if normalized["type"] == "expense":
+    current_month = datetime.now(SGT).strftime("%B %Y")
+    if normalized["type"] == "expense" and logged_month == current_month:
         try:
             summary = fetch_monthly_summary()
-            await maybe_send_budget_alert(update, summary["expenses"])
+            await maybe_send_budget_alert(
+                update,
+                max(0, summary["expenses"] - normalized["amount"]),
+                summary["expenses"],
+            )
         except Exception as e:
             logger.error(f"Post-save image budget alert error: {e}")
 

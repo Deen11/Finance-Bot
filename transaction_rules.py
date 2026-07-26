@@ -166,3 +166,21 @@ def resolve_category(
 def format_parse_prompt(template: str, *, today: str, message: str) -> str:
     """Fill the AI prompt in one pass so escaped JSON braces stay intact."""
     return template.format(today=today, message=message)
+
+
+def budget_alert_level(
+    previous_expenses: float,
+    current_expenses: float,
+    budget: float,
+    warning_pct: float = 80,
+) -> Optional[str]:
+    """Return the highest budget threshold crossed by the latest expense."""
+    if budget <= 0:
+        return None
+
+    warning_threshold = budget * warning_pct / 100
+    if previous_expenses < budget <= current_expenses:
+        return "limit"
+    if previous_expenses < warning_threshold <= current_expenses:
+        return "warning"
+    return None
